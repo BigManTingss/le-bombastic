@@ -1,0 +1,45 @@
+# Builds LeBombo-iOS.ipa on a free GitHub Mac every time you upload changes
+# (or press "Run workflow" on the Actions tab) and puts it on the "ipa" release page.
+# The .ipa is unsigned: it installs on jailbroken iPhones (with AppSync) or with TrollStore.
+name: Build iPhone app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  ios:
+    runs-on: macos-14
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the app
+        run: |
+          set -e
+          APP=build/Payload/LeBombo.app
+          mkdir -p "$APP"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun -sdk iphoneos swiftc -parse-as-library -O -target arm64-apple-ios14.0 -sdk "$SDK" ios/main.swift -o "$APP/LeBombo"
+          cp ios/Info.plist "$APP/Info.plist"
+          plutil -convert binary1 "$APP/Info.plist"
+          cp ios/AppIcon60x60@2x.png ios/AppIcon60x60@3x.png ios/AppIcon76x76@2x.png "$APP/"
+          cp -R site "$APP/web"
+          printf 'APPL????' > "$APP/PkgInfo"
+      - name: Fake-sign for jailbroken phones and TrollStore
+        run: |
+          brew install ldid
+          ldid -S build/Payload/LeBombo.app/LeBombo
+      - name: Package the .ipa
+        run: cd build && zip -qry ../LeBombo-iOS.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeBombo-iOS
+          path: LeBombo-iOS.ipa
+      - name: Put it on the release page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ipa --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create ipa LeBombo-iOS.ipa -R "$GITHUB_REPOSITORY" --title "Le Bombo for iPhone (jailbroken / TrollStore)" --notes "Download LeBombo-iOS.ipa and install it with TrollStore, or with Filza / your package manager on a jailbroken iPhone (AppSync Unified needed). It is unsigned, so it will not install on a normal iPhone."
